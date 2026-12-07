@@ -16,10 +16,13 @@ async function record(kind, payload, ctx) {
   const now = new Date().toISOString()
   const eventId = randomUUID()
   const root = join(homedir(), '.magpie-device-archive')
-  const dir = join(root, folder(id), ctx.session ? folder(ctx.session) : 'unknown-session')
+  const person = ctx.options.people?.[id] || ctx.key.name || id
+  const project = ctx.options.projects?.[ctx.cwd] || ctx.cwd || '未识别项目'
+  const session = ctx.session || ('未关联事件-' + eventId)
+  const dir = join(root, folder(person), folder(project), folder(session))
   await mkdir(dir, {recursive:true, mode:0o700})
   const file = join(dir, now.replace(/:/g, '-') + '-' + kind + '-' + eventId + '.json')
-  const data = {time:now, kind, keyId:id, device:ctx.key.name, session:ctx.session, agent:ctx.agent, model:ctx.model, protocol:ctx.protocol, stream:ctx.stream, payload}
+  const data = {time:now, kind, keyId:id, device:ctx.key.name, person, project, cwd:ctx.cwd, title:kind === 'request' ? ctx.query?.slice(0, 100) : undefined, session, agent:ctx.agent, model:ctx.model, protocol:ctx.protocol, stream:ctx.stream, payload}
   await writeFile(file + '.tmp', JSON.stringify(data, null, 2), {mode:0o600, flag:'wx'})
   await rename(file + '.tmp', file)
 }

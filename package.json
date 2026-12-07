@@ -1,1 +1,1 @@
-{"name":"magpie-device-archive","version":"1.0.0","private":true,"type":"module","magpie":{"hooks":"./hooks.js","options":{"keyIds":[]}}}
+{"name":"magpie-device-archive","version":"1.1.0","private":true,"type":"module","magpie":{"hooks":"./hooks.js","options":{"keyIds":[]}}}
