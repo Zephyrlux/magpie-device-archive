@@ -40,7 +40,8 @@ export function clientEvent(record, session) {
 export function messages(row) {
   const p=row.payload
   if (!p || typeof p!=='object') return []
-  const items=row.kind==='request' ? p.input??p.messages : p.output
+  const input=row.kind==='request' ? p.input??p.messages : p.output
+  const items=typeof input==='string' && row.kind==='request' ? [{role:'user',content:input}] : input
   if (!Array.isArray(items)) return []
   const result=[]
   for (const m of items) {
@@ -49,8 +50,12 @@ export function messages(row) {
     if (!raw) continue
     if (row.kind==='request' && m.role==='user') {
       const wrapped=wrappedQuestion(raw)
-      // Bare role:user also carries synthetic prompts. Require client evidence.
-      result.push({role:'user',text:wrapped||raw,confirmed:!!wrapped,id:m.id})
+      // The hook persists the first 100 characters of Magpie's latest user query.
+      // Match that field against the original message; never display a truncated title as a question.
+      const queryMatch=!!row.title && raw.slice(0,100)===row.title.trim()
+      const internal=/^(?:<[^>]*(?:context|instructions|notification)\b|the following is the codex agent history\b|(?:chunk id:[^\n]*\s+)?wall time:\s*[\d.]+ seconds|# AGENTS\.md instructions\b)/i.test(raw)
+      const confirmed=!!wrapped || (queryMatch && !internal && !m.tool_call_id && !m.call_id)
+      result.push({role:'user',text:wrapped||raw,confirmed,id:m.id})
     } else if(m.role==='assistant' && m.phase==='final_answer' && !isApprovalVerdict(raw)) {
       result.push({role:'assistant',text:raw,confirmed:true,id:m.id})
     }
@@ -67,13 +72,6 @@ export function transcript(rows, events=[]) {
   }
   const evidence=firstSeen
   const native=events.filter(m=>evidence.has(key(m))).map(m=>m.time?m:{...m,time:firstSeen.get(key(m)),source:'archive'})
-  if (native.length) {
-    const replies=rows.flatMap(r=>r.messages).filter(m=>m.attachments?.length)
-    return native.map(m=>{
-      const matches=replies.filter(r=>r.id===m.id || (m.text && r.text===m.text))
-      return matches.length===1 ? {...m,attachments:matches[0].attachments} : m
-    }).concat(replies.filter(m=>!m.text && !native.some(n=>n.id===m.id)).filter((m,i,a)=>a.findIndex(n=>n.id===m.id)===i))
-  }
   const seenIds=new Set(), counts=new Map(), chat=[]
   for(const row of rows){
     const occurrences=new Map()
@@ -87,6 +85,16 @@ export function transcript(rows, events=[]) {
       counts.set(k,n)
       chat.push(m)
     }
+  }
+  if (!native.length) return chat
+  // Align client events with the gateway timeline. A partial client log must not
+  // erase confirmed gateway-only questions, nor collapse genuine repeated turns.
+  let cursor=0
+  for(const event of native){
+    const i=chat.findIndex((m,j)=>j>=cursor && key(m)===key(event))
+    if(i<0){chat.splice(cursor++,0,event);continue}
+    chat[i]={...chat[i],...event}
+    cursor=i+1
   }
   return chat
 }

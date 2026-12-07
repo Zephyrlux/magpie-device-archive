@@ -29,3 +29,16 @@ test('timestamps prefer client event time and retain first archive observation a
   assert.equal(transcript(rows,[event])[0].time,'2026-12-07T01:02:02.500Z')
   assert.equal(transcript(rows,[event])[0].source,'client')
 })
+
+test('ordinary remote questions survive replay and partial native logs',()=>{
+  const q=text=>({role:'user',content:text})
+  const a=text=>({role:'assistant',phase:'final_answer',content:text})
+  const request=(items,title)=>({messages:messages({kind:'request',title,payload:{input:items}})})
+  const first=q('有仓库吗'),next=q('哪一年启用'),answer=a('有仓库。')
+  const rows=[request([first],first.content),request([first,answer,next],next.content),request([first,answer,next],next.content)]
+  const expected=[first.content,answer.content,next.content]
+  assert.deepEqual(transcript(rows).map(m=>m.text),expected)
+  assert.deepEqual(transcript(rows,[{role:'assistant',text:answer.content,id:'a'}]).map(m=>m.text),expected)
+  const internal='The following is the Codex agent history whose request action you are assessing.'
+  assert.deepEqual(transcript([request([q(internal)],internal)]),[])
+})

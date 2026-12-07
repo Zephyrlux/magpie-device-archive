@@ -35,6 +35,18 @@ export async function collect(row, messages, ui) {
   }
 }
 
+function inlineMarkdown(text,escape){
+  const tokens=/\*\*([^*\n]+)\*\*|\[([^\]\n]+)\]\((https?:\/\/[^\s()<>]+)\)/g
+  let html='', start=0
+  for(const match of text.matchAll(tokens)){
+    html+=escape(text.slice(start,match.index))
+    html+=match[1] ? '<strong>'+escape(match[1])+'</strong>' :
+      '<a href="'+escape(match[3])+'" target="_blank" rel="noopener noreferrer">'+escape(match[2])+'</a>'
+    start=match.index+match[0].length
+  }
+  return html+escape(text.slice(start))
+}
+
 export function answerHtml(message,escape){
   const refs=[]
   const body=message.text.replace(/:codex-file-citation\{[^}\n]*?path="([^"\n]+)"[^}\n]*\}|!?\[[^\]\n]*\]\((<?(?:sandbox:)?\/[^)\n]+>?)\)/g,(_,citation,markdown)=>{
@@ -42,5 +54,5 @@ export function answerHtml(message,escape){
     if(!refs.includes(path))refs.push(path)
     return path.split('/').pop()
   })
-  return escape(body)+refs.map(path=>'<aside class="asset"><b>客户端文件路径</b><code>'+escape(path)+'</code></aside>').join('')+(message.attachments||[]).map(a=>'<aside class="asset">'+(a.image?'<img loading="lazy" alt="'+escape(a.name)+'" src="'+escape(a.path)+'">':'')+'<a download="'+escape(a.name)+'" href="'+escape(a.path)+'">'+escape(a.name)+'</a></aside>').join('')
+  return inlineMarkdown(body,escape)+refs.map(path=>'<aside class="asset"><b>客户端文件路径</b><code>'+escape(path)+'</code></aside>').join('')+(message.attachments||[]).map(a=>'<aside class="asset">'+(a.image?'<img loading="lazy" alt="'+escape(a.name)+'" src="'+escape(a.path)+'">':'')+'<a download="'+escape(a.name)+'" href="'+escape(a.path)+'">'+escape(a.name)+'</a></aside>').join('')
 }
