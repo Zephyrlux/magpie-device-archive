@@ -49,3 +49,22 @@ test('client image wrappers do not leak temporary paths into user bubbles or ses
   assert.equal(messages(row)[0].text,'给我效果图')
   assert.equal(messages(row)[0].confirmed,true)
 })
+
+test('terminal responses across API formats, with intermediate tool calls excluded',()=>{
+  for(const payload of [
+    {choices:[{finish_reason:'stop',message:{role:'assistant',content:'完成'}}]},
+    {type:'message',role:'assistant',stop_reason:'end_turn',content:[{type:'text',text:'完成'}]},
+    {candidates:[{finishReason:'STOP',content:{role:'model',parts:[{thought:true,text:'思考'},{text:'完成'}]}}]},
+    {status:'completed',output:[{type:'message',role:'assistant',content:[{type:'output_text',text:'完成'}]}]}
+  ])assert.deepEqual(messages({kind:'reply',payload}).map(m=>m.text),['完成'])
+  assert.deepEqual(messages({kind:'reply',payload:{choices:[{finish_reason:'tool_calls',message:{role:'assistant',content:'先查一下'}}]}}),[])
+})
+test('recover counterpart from matching native turn only',()=>{
+  const native=[{role:'user',text:'调整宽度',turn:'t'},{role:'assistant',text:'已调整',turn:'t'},{role:'user',text:'其他轮',turn:'u'}]
+  assert.deepEqual(transcript([{messages:[{...native[0],confirmed:true}]}],native).map(m=>m.text),['调整宽度','已调整'])
+})
+test('history with alternating user and unphased assistant messages',()=>{
+  const input=[{role:'user',content:'左右滑动'},{role:'assistant',content:'已调整'},{role:'user',content:'标题宽度改成 155'}]
+  const row={kind:'request',title:input[2].content,payload:{input}}
+  assert.deepEqual(messages(row).filter(m=>m.confirmed).map(m=>m.text),['已调整','标题宽度改成 155'])
+})

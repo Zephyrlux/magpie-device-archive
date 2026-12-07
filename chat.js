@@ -2,7 +2,7 @@
 function plain(content) {
   if (typeof content === 'string') return content.trim()
   if (!Array.isArray(content)) return ''
-  return content.filter(p => ['text','Text','input_text','output_text'].includes(p?.type))
+  return content.filter(p => !p?.thought && (['text','Text','input_text','output_text'].includes(p?.type) || (!p?.type && typeof p?.text==='string')))
     .map(p => p.text).filter(t => typeof t === 'string').join('\n').trim()
 }
 
@@ -40,19 +40,36 @@ export function clientEvent(record, session) {
   const text=user ? questionText(raw) : raw
   const timestamp=(user?p.started_at_ms:p.completed_at_ms) ?? record.timestamp
   const date=new Date(timestamp ?? NaN)
-  if (text) return {role:user?'user':'assistant',text,id:item.id,...(Number.isFinite(date.getTime())?{time:date.toISOString(),source:'client'}:{})}
+  if (text) return {role:user?'user':'assistant',text,id:item.id,turn:p.turn_id,...(Number.isFinite(date.getTime())?{time:date.toISOString(),source:'client'}:{})}
 }
 
 export function messages(row) {
   const p=row.payload
   if (!p || typeof p!=='object') return []
-  const input=row.kind==='request' ? p.input??p.messages : p.output
-  const items=typeof input==='string' && row.kind==='request' ? [{role:'user',content:input}] : input
+  const request=row.kind==='request'
+  let input=request ? p.input??p.messages??p.contents : p.output
+  let completed=false
+  if(!request){
+    if(p.status==='failed' || p.status==='incomplete')return []
+    if(p.choices?.[0]?.finish_reason==='stop'){
+      input=[p.choices[0].message];completed=true
+    } else if(p.type==='message' && ['end_turn','stop_sequence'].includes(p.stop_reason)){
+      input=[p];completed=true
+    } else if(p.candidates?.[0]?.finishReason==='STOP'){
+      input=[p.candidates[0].content];completed=true
+    } else if(Array.isArray(input)){
+      completed=p.status==='completed' && !input.some(i=>i?.type?.endsWith('_call'))
+    }
+  }
+  const items=typeof input==='string' && request ? [{role:'user',content:input}] : input
   if (!Array.isArray(items)) return []
   const result=[]
-  for (const m of items) {
+  for (const [index,m] of items.entries()) {
     if (!m || (m.type && m.type!=='message')) continue
-    const raw=plain(m.content)
+    const parts=m.content??m.parts
+    if(m.tool_calls?.length || m.function_call || m.tool_call_id || m.call_id || m.recipient && m.recipient!=='all') continue
+    if(Array.isArray(parts) && parts.some(part=>part?.functionCall || part?.functionResponse || ['tool_use','tool_result'].includes(part?.type)))continue
+    const raw=plain(parts)
     if (!raw) continue
     if (row.kind==='request' && m.role==='user') {
       const wrapped=wrappedQuestion(raw)
@@ -60,9 +77,14 @@ export function messages(row) {
       // Match that field against the original message; never display a truncated title as a question.
       const queryMatch=!!row.title && raw.slice(0,100)===row.title.trim()
       const internal=/^(?:<[^>]*(?:context|instructions|notification)\b|the following is the codex agent history\b|(?:chunk id:[^\n]*\s+)?wall time:\s*[\d.]+ seconds|# AGENTS\.md instructions\b)/i.test(raw)
-      const confirmed=!!wrapped || (queryMatch && !internal && !m.tool_call_id && !m.call_id)
+      const next=items[index+1]
+      const followedByAnswer=next?.role==='assistant' && next.phase==='final_answer' && !isApprovalVerdict(plain(next.content))
+      const confirmed=!!wrapped || ((queryMatch || followedByAnswer) && !internal && !m.tool_call_id && !m.call_id)
       result.push({role:'user',text:questionText(raw),confirmed,id:m.id})
-    } else if(m.role==='assistant' && m.phase==='final_answer' && !isApprovalVerdict(raw)) {
+    } else if((m.role==='assistant'||m.role==='model') && !isApprovalVerdict(raw)) {
+      const endsHistoricalTurn=request && items[index+1]?.role==='user'
+      if(m.channel && m.channel!=='final')continue
+      if(m.phase!=='final_answer' && !(m.phase==null && (completed || endsHistoricalTurn)))continue
       result.push({role:'assistant',text:raw,confirmed:true,id:m.id})
     }
   }
@@ -77,7 +99,8 @@ export function transcript(rows, events=[]) {
     if(!firstSeen.has(key(m))) firstSeen.set(key(m),m.time)
   }
   const evidence=firstSeen
-  const native=events.filter(m=>evidence.has(key(m))).map(m=>m.time?m:{...m,time:firstSeen.get(key(m)),source:'archive'})
+  const anchoredTurns=new Set(events.filter(m=>m.turn && evidence.has(key(m))).map(m=>m.turn))
+  const native=events.filter(m=>evidence.has(key(m)) || anchoredTurns.has(m.turn)).map(m=>m.time?m:{...m,time:firstSeen.get(key(m)),source:'archive'})
   const seenIds=new Set(), counts=new Map(), chat=[]
   for(const row of rows){
     const occurrences=new Map()
