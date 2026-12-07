@@ -1,24 +1,12 @@
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
-import {messages, transcript} from '../chat.js'
-
-test('executor output never becomes a question or answer when forwarded as text', () => {
-  const log = 'Wall time: 0.0000 seconds\nProcess exited with code 0\nOriginal token count: 9866\nOutput:\n---\nname: "Spreadsheets"\n---\n# Spreadsheets skill'
-  const question = '帮我更新这个表格'
-  const answer = '表格已更新。'
-  const input = [
-    {role:'user', content:[{type:'input_text',text:question},{type:'input_text',text:log}]},
-    {role:'user', content:'Chunk ID: abc123\n'+log},
-    {type:'function_call_output',role:'user',content:log},
-    {role:'assistant',phase:'commentary',content:'正在检查表格'}
-  ]
-  const rows = [
-    {kind:'request',payload:{input}},
-    {kind:'request',title:'The following is the Codex agent history added since your last approval assessment.',payload:{input}},
-    {kind:'reply',payload:{text:log}},
-    {kind:'reply',payload:{output:[{role:'assistant',phase:'final_answer',content:answer}]}}
-  ]
-  assert.deepEqual(transcript(rows.map(row=>({messages:messages(row)}))), [{role:'user',text:question},{role:'assistant',text:answer}])
-  const quoted = '请解释这段日志：\n'+log
-  assert.equal(messages({kind:'request',payload:{input:quoted}})[0].text, quoted)
+import {clientEvent,messages,transcript} from '../chat.js'
+test('replayed history, attachment envelope and untyped approval reply',()=>{
+  const q='更新表格', a='已更新', follow='再核实'
+  const u={role:'user',content:'# Files mentioned by the user:\n附件\n## My request:\n'+q}
+  const f={role:'assistant',phase:'final_answer',content:a}
+  const rows=[['request',{input:[u]}],['reply',{output:[f]}],['request',{input:[u,f,{role:'user',content:follow}]}],['reply',{choices:[{message:{content:'{"outcome":"allow"}'}}]}],['request',{input:[u,f,{role:'user',content:follow},{role:'user',content:'unknown process text'}]}]].map(([kind,payload])=>({messages:messages({kind,payload})}))
+  assert.deepEqual(transcript(rows).map(m=>m.text),[q,a])
+  const events=[['UserMessage',q],['AgentMessage','checking','commentary'],['AgentMessage',a,'final_answer'],['UserMessage',follow],['UserMessage',follow]].map(([type,text,phase],id)=>clientEvent({type:'event_msg',payload:{thread_id:'s',type:'item_completed',item:{id:String(id),type,phase,content:[{type:'text',text}]}}},'s')).filter(Boolean)
+  assert.deepEqual(transcript(rows,events).map(m=>m.text),[q,a,follow,follow])
 })

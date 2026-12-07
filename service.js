@@ -1,3 +1,4 @@
+import {clientEvents} from './client-events.js'
 import {messages, transcript} from './chat.js'
 import {mkdir, readFile, readdir, writeFile, rename} from 'node:fs/promises'
 import {createHash, randomUUID} from 'node:crypto'
@@ -9,6 +10,7 @@ const archive = join(homedir(), '.magpie-device-archive')
 const ui = fileURLToPath(new URL('./ui/', import.meta.url))
 const cache = join(ui, 'records')
 const known = new Map()
+const sources=new Map()
 let starting
 let dirty = true
 
@@ -53,8 +55,8 @@ function index() {
   function tree(group, depth=0){
     if(depth===3){
       const rows=[...group.values()].sort((a,b)=>a.time.localeCompare(b.time))
-      const chat=transcript(rows)
-      return '<div class="chat">'+(chat.map(m=>'<article class="'+m.role+'"><b>'+(m.role==='user'?'你':'助手')+'</b><div>'+escape(m.text)+'</div></article>').join('') || '<p class="empty">这些记录中没有可显示的对话正文。</p>')+'</div>'
+      const chat=transcript(rows,sources.get(rows[0].session))
+      return '<div class="chat">'+(chat.map(m=>'<article class="'+m.role+'"><b>'+(m.role==='user'?'你':'助手')+'</b><div>'+escape(m.text)+'</div></article>').join('') || '<p class="empty">现有记录中没有可确认的用户提问或最终回答。</p>')+'</div>'
     }
     return [...group].sort((a,b)=>b[1].latest.localeCompare(a[1].latest)).map(([label,item])=>{
       const path=String(label).replaceAll('\\','/').replace(/\/$/,'')
@@ -79,9 +81,13 @@ async function sync(){
     const id=createHash('sha256').update(path).digest('hex')
     await publish(join(cache,id+'.html'),page('<header><h1>'+(row.kind==='request'?'请求':'回复')+'</h1><a href="../index.html">返回会话归档</a></header><pre>'+escape(JSON.stringify(row.payload,null,2))+'</pre>', '../'))
     const visible = messages(row)
-    const title = row.kind==='request' ? visible.findLast(m=>m.role==='user')?.text.slice(0,100) : undefined
+    const title = visible.findLast(m=>m.role==='user' && m.confirmed)?.text.slice(0,100)
     known.set(path,{id,messages:visible, time:row.time,kind:row.kind,title,person:row.person||row.device||row.keyId,project:row.project||'未识别项目',session:row.session||id})
     dirty=true
+  }
+  for(const session of new Set([...known.values()].map(row=>row.session))){
+    const events=await clientEvents(session)
+    if(events.length && sources.get(session)!==events){sources.set(session,events);dirty=true}
   }
   if(dirty){await publish(join(ui,'index.html'),index());dirty=false}
 }
