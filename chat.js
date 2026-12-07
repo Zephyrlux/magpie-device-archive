@@ -17,28 +17,45 @@ function contentText(content) {
 export function messages(row) {
   const p = row.payload || {}
   const result = []
-  function add(role, content) {
+  function add(role, content, meta = {}) {
     if (role === 'model') role = 'assistant'
     if (role !== 'user' && role !== 'assistant') return
-    const text = contentText(content)
-    if (text && !(role === 'user' && approvalContext(text))) result.push({role,text})
+    if (meta.type && meta.type !== 'message') return
+    let text = contentText(content)
+    if (role === 'assistant') {
+      if ((meta.phase && meta.phase !== 'final_answer') || (meta.channel && meta.channel !== 'final')) return
+      if (meta.tool_calls?.length || meta.function_call || meta.recipient && meta.recipient !== 'all') return
+      if (Array.isArray(content) && content.some(part => part?.type === 'tool_use' || part?.functionCall)) return
+      // Some gateways encode reasoning as a leading tagged block in ordinary text.
+      while (/^<(think|thinking|analysis)>/i.test(text)) {
+        text = text.replace(/^<(think|thinking|analysis)>[\s\S]*?(?:<\/\1>|$)/i, '').trim()
+      }
+    } else if (approvalContext(text) || /^<(environment_context|permissions instructions|skills_instructions|subagent_notification)\b/i.test(text)) return
+    if (text) result.push({role,text})
   }
   if (row.kind === 'request') {
     const history = p.messages ?? p.input ?? p.contents
     if (typeof history === 'string') add('user',history)
     if (Array.isArray(history)) {
-      for (const m of history) if(m) add(m.role,m.content ?? m.parts)
+      for (const m of history) if(m) add(m.role,m.content ?? m.parts,m)
     }
     if (!history && row.title) add('user',row.title)
-  } else if (p.choices) {
-    const m=p.choices[0]?.message
-    add('assistant',m?.content)
-  } else if (p.candidates) {
-    add('assistant',p.candidates[0]?.content?.parts)
-  } else if (Array.isArray(p.output)) {
-    for (const m of p.output) if(m?.role==='assistant') add('assistant',m.content)
-  } else {
-    add('assistant',p.content ?? p.output_text ?? p.text ?? (typeof p==='string'?p:''))
+  } else if (p.status !== 'incomplete' && p.status !== 'failed') {
+    if (p.choices) {
+      const choice=p.choices[0]
+      if (choice?.finish_reason == null || choice.finish_reason === 'stop') add('assistant',choice?.message?.content,choice?.message)
+    } else if (p.candidates) {
+      const candidate=p.candidates[0]
+      if (!candidate?.finishReason || candidate.finishReason === 'STOP') add('assistant',candidate?.content?.parts)
+    } else if (Array.isArray(p.output)) {
+      if (!p.output.some(m=>m?.type?.endsWith('_call'))) {
+        for (const m of p.output) if(m?.role==='assistant') add('assistant',m.content,m)
+      } else {
+        for (const m of p.output) if(m?.phase==='final_answer') add(m.role,m.content,m)
+      }
+    } else if (!p.stop_reason || ['end_turn','stop_sequence'].includes(p.stop_reason)) {
+      add('assistant',p.content ?? p.output_text ?? p.text ?? (typeof p==='string'?p:''),p)
+    }
   }
   return result
 }

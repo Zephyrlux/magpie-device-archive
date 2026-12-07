@@ -1,4 +1,4 @@
-import {approvalContext, messages, transcript} from './chat.js'
+import {messages, transcript} from './chat.js'
 import {mkdir, readFile, readdir, writeFile, rename} from 'node:fs/promises'
 import {createHash, randomUUID} from 'node:crypto'
 import {join} from 'node:path'
@@ -79,7 +79,7 @@ async function sync(){
     const id=createHash('sha256').update(path).digest('hex')
     await publish(join(cache,id+'.html'),page('<header><h1>'+(row.kind==='request'?'请求':'回复')+'</h1><a href="../index.html">返回会话归档</a></header><pre>'+escape(JSON.stringify(row.payload,null,2))+'</pre>', '../'))
     const visible = messages(row)
-    const title = approvalContext(row.title) ? visible.findLast(m => m.role === 'user')?.text.slice(0,100) : row.title
+    const title = row.kind==='request' ? visible.findLast(m=>m.role==='user')?.text.slice(0,100) : undefined
     known.set(path,{id,messages:visible, time:row.time,kind:row.kind,title,person:row.person||row.device||row.keyId,project:row.project||'未识别项目',session:row.session||id})
     dirty=true
   }
