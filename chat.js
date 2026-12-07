@@ -24,6 +24,12 @@ function wrappedQuestion(text) {
   return marker ? text.slice(marker.index+marker[0].length).trim() : ''
 }
 
+function questionText(raw) {
+  const text=wrappedQuestion(raw)||raw
+  const clean=text.replace(/^[ \t]*<image\s+name=(?:"\[Image #\d+\]"|\[Image #\d+\])\s+path="[^"\r\n]+">\s*(?:<\/image>)?[ \t]*$/gm,'').trim()
+  return clean || (text.trim() ? '〔图片〕' : '')
+}
+
 export function clientEvent(record, session) {
   const p=record.payload, item=p?.item
   if (record.type!=='event_msg' || p?.type!=='item_completed' || p.thread_id!==session || !item?.id) return
@@ -31,7 +37,7 @@ export function clientEvent(record, session) {
   if (!user && !(item.type==='AgentMessage' && item.phase==='final_answer')) return
   const raw=plain(item.content)
   if (!user && isApprovalVerdict(raw)) return
-  const text=user ? wrappedQuestion(raw)||raw : raw
+  const text=user ? questionText(raw) : raw
   const timestamp=(user?p.started_at_ms:p.completed_at_ms) ?? record.timestamp
   const date=new Date(timestamp ?? NaN)
   if (text) return {role:user?'user':'assistant',text,id:item.id,...(Number.isFinite(date.getTime())?{time:date.toISOString(),source:'client'}:{})}
@@ -55,7 +61,7 @@ export function messages(row) {
       const queryMatch=!!row.title && raw.slice(0,100)===row.title.trim()
       const internal=/^(?:<[^>]*(?:context|instructions|notification)\b|the following is the codex agent history\b|(?:chunk id:[^\n]*\s+)?wall time:\s*[\d.]+ seconds|# AGENTS\.md instructions\b)/i.test(raw)
       const confirmed=!!wrapped || (queryMatch && !internal && !m.tool_call_id && !m.call_id)
-      result.push({role:'user',text:wrapped||raw,confirmed,id:m.id})
+      result.push({role:'user',text:questionText(raw),confirmed,id:m.id})
     } else if(m.role==='assistant' && m.phase==='final_answer' && !isApprovalVerdict(raw)) {
       result.push({role:'assistant',text:raw,confirmed:true,id:m.id})
     }

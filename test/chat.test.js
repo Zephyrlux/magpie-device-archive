@@ -42,3 +42,10 @@ test('ordinary remote questions survive replay and partial native logs',()=>{
   const internal='The following is the Codex agent history whose request action you are assessing.'
   assert.deepEqual(transcript([request([q(internal)],internal)]),[])
 })
+
+test('client image wrappers do not leak temporary paths into user bubbles or session titles',()=>{
+  const raw='给我效果图\n<image name=[Image #1] path="/var/folders/example/codex-clipboard-id.png">\n</image>'
+  const row={kind:'request',title:raw.slice(0,100),payload:{input:[{role:'user',content:raw}]}}
+  assert.equal(messages(row)[0].text,'给我效果图')
+  assert.equal(messages(row)[0].confirmed,true)
+})

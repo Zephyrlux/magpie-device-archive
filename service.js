@@ -70,7 +70,7 @@ function index() {
       const chat=transcript(rows,sources.get(rows[0].session))
       return '<div class="chat">'+(chat.map(m=>'<article class="'+m.role+'"><b>'+(m.role==='user'?'你':'助手')+' '+messageTime(m)+'</b><div>'+(m.role==='assistant'?answerHtml(m,escape):escape(m.text))+'</div></article>').join('') || '<p class="empty">现有记录中没有可确认的用户提问或最终回答。</p>')+'</div>'
     }
-    return [...group].sort((a,b)=>b[1].latest.localeCompare(a[1].latest)).map(([label,item])=>{
+    return [...group].sort((a,b)=>(depth===0?(b[1].lastCall||'').localeCompare(a[1].lastCall||''):b[1].latest.localeCompare(a[1].latest))).map(([label,item])=>{
       const path=String(label).replaceAll('\\','/').replace(/\/$/,'')
       const slash=depth===1 ? path.lastIndexOf('/') : -1
       const name=depth===2 ? item.first?.title||label : slash>=0 ? path.slice(slash+1)||label : label
