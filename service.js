@@ -1,4 +1,4 @@
-import {messages, transcript} from './chat.js'
+import {approvalContext, messages, transcript} from './chat.js'
 import {mkdir, readFile, readdir, writeFile, rename} from 'node:fs/promises'
 import {createHash, randomUUID} from 'node:crypto'
 import {join} from 'node:path'
@@ -61,7 +61,7 @@ function index() {
       const slash=depth===1 ? path.lastIndexOf('/') : -1
       const name=depth===2 ? item.first?.title||label : slash>=0 ? path.slice(slash+1)||label : label
       const parent=slash>=0 ? path.slice(0,slash).replace(/^\/(Users|home)\/[^/]+/, '~') : ''
-      const preview=depth<2 ? item.preview?.title : ''
+      const preview=depth===1 ? item.preview?.title : ''
       const count=depth<2 ? item.size+[' 个项目',' 个会话'][depth] : ''
       const date=new Date(item.latest)
       const when=Number.isNaN(date.getTime())?'':date.toLocaleString('zh-CN',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'})
@@ -78,7 +78,9 @@ async function sync(){
     const row=JSON.parse(await readFile(path,'utf8'))
     const id=createHash('sha256').update(path).digest('hex')
     await publish(join(cache,id+'.html'),page('<header><h1>'+(row.kind==='request'?'请求':'回复')+'</h1><a href="../index.html">返回会话归档</a></header><pre>'+escape(JSON.stringify(row.payload,null,2))+'</pre>', '../'))
-    known.set(path,{id,messages:messages(row), time:row.time,kind:row.kind,title:row.title,person:row.person||row.device||row.keyId,project:row.project||'未识别项目',session:row.session||id})
+    const visible = messages(row)
+    const title = approvalContext(row.title) ? visible.findLast(m => m.role === 'user')?.text.slice(0,100) : row.title
+    known.set(path,{id,messages:visible, time:row.time,kind:row.kind,title,person:row.person||row.device||row.keyId,project:row.project||'未识别项目',session:row.session||id})
     dirty=true
   }
   if(dirty){await publish(join(ui,'index.html'),index());dirty=false}

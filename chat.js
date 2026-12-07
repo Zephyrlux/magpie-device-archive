@@ -1,3 +1,7 @@
+export function approvalContext(text) {
+  return typeof text === 'string' && /^the following is the codex agent history added since your last approval assessment\b/i.test(text.trimStart())
+}
+
 function contentText(content) {
   if (typeof content === 'string') return content.trim()
   if (!Array.isArray(content)) return ''
@@ -17,7 +21,7 @@ export function messages(row) {
     if (role === 'model') role = 'assistant'
     if (role !== 'user' && role !== 'assistant') return
     const text = contentText(content)
-    if (text) result.push({role,text})
+    if (text && !(role === 'user' && approvalContext(text))) result.push({role,text})
   }
   if (row.kind === 'request') {
     const history = p.messages ?? p.input ?? p.contents
