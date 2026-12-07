@@ -15,8 +15,8 @@ function escape(value) {
   return String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'}[c]))
 }
 
-function page(body) {
-  return '<!doctype html><html lang="zh"><meta charset="utf-8"><meta name="referrer" content="no-referrer"><title>会话归档</title><style>:root{color-scheme:light dark;font:15px system-ui}body{padding:1rem 2rem}summary,a{cursor:pointer}details,p{margin:.65rem 1rem}pre{white-space:pre-wrap;overflow-wrap:anywhere}a{color:inherit}</style><body>'+body+'</body></html>'
+function page(body, prefix = "") {
+  return '<!doctype html><html lang="zh"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>会话归档</title><script src="'+prefix+'_magpie/bridge.js"></script><link rel="stylesheet" href="'+prefix+'archive.css"></head><body><main>'+body+'</main></body></html>'
 }
 
 async function publish(path, content) {
@@ -47,12 +47,12 @@ function index() {
     group.set(row.id,row)
     if(row.title && (!group.first || row.time<group.first.time))group.first=row
   }
-  function tree(group){
+  function tree(group, depth=0){
     return [...group].sort(([a,x],[b,y])=>String(x.time||a).localeCompare(String(y.time||b))).map(([label,item])=>item instanceof Map?
-      '<details><summary>'+escape(item.first?.title||label)+'</summary>'+tree(item)+'</details>':
-      '<p><a href="records/'+item.id+'.html">'+escape(item.time)+' · '+(item.kind==='request'?'请求':'回复')+'</a></p>').join('')
+      '<details><summary><small>'+item.size+' '+['个项目','个会话','条记录'][depth]+'</small><span>'+['人员','项目','会话'][depth]+'</span>'+escape(item.first?.title||label)+'</summary>'+tree(item,depth+1)+'</details>':
+      '<a class="event" href="records/'+item.id+'.html">'+(item.kind==='request'?'请求':'回复')+'<time>'+escape(item.time)+'</time></a>').join('')
   }
-  return page('<h2>会话归档</h2><a href="index.html">刷新</a>'+ (tree(people)||'<p>暂无归档记录</p>'))
+  return page('<header><h1>会话归档</h1><a href="index.html">刷新</a></header><section>'+ (tree(people)||'<p class="empty">暂无归档记录</p>')+'</section>')
 }
 
 async function sync(){
@@ -61,7 +61,7 @@ async function sync(){
     if(known.has(path))continue
     const row=JSON.parse(await readFile(path,'utf8'))
     const id=createHash('sha256').update(path).digest('hex')
-    await publish(join(cache,id+'.html'),page('<a href="../index.html">返回会话归档</a><pre>'+escape(JSON.stringify(row.payload,null,2))+'</pre>'))
+    await publish(join(cache,id+'.html'),page('<header><h1>'+(row.kind==='request'?'请求':'回复')+'</h1><a href="../index.html">返回会话归档</a></header><pre>'+escape(JSON.stringify(row.payload,null,2))+'</pre>', '../'))
     known.set(path,{id, time:row.time,kind:row.kind,title:row.title,person:row.person||row.device||row.keyId,project:row.project||'未识别项目',session:row.session||id})
     dirty=true
   }
