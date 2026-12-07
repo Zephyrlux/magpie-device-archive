@@ -10,3 +10,12 @@ test('replayed history, attachment envelope and untyped approval reply',()=>{
   const events=[['UserMessage',q],['AgentMessage','checking','commentary'],['AgentMessage',a,'final_answer'],['UserMessage',follow],['UserMessage',follow]].map(([type,text,phase],id)=>clientEvent({type:'event_msg',payload:{thread_id:'s',type:'item_completed',item:{id:String(id),type,phase,content:[{type:'text',text}]}}},'s')).filter(Boolean)
   assert.deepEqual(transcript(rows,events).map(m=>m.text),[q,a,follow,follow])
 })
+
+test('approval worker final answers are excluded in replies, replay and client events',()=>{
+  const verdict='{ "outcome": "allow" }'
+  const item={type:'message',role:'assistant',phase:'final_answer',content:verdict}
+  assert.deepEqual(messages({kind:'reply',payload:{output:[item]}}),[])
+  assert.deepEqual(messages({kind:'request',payload:{input:[item,item]}}),[])
+  assert.equal(clientEvent({type:'event_msg',payload:{type:'item_completed',thread_id:'s',item:{type:'AgentMessage',id:'1',phase:'final_answer',content:verdict}}},'s'),undefined)
+  assert.equal(messages({kind:'reply',payload:{output:[{...item,content:'例如 '+verdict}]}}).length,1)
+})

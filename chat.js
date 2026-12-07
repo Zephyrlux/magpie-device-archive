@@ -6,6 +6,18 @@ function plain(content) {
     .map(p => p.text).filter(t => typeof t === 'string').join('\n').trim()
 }
 
+// The approval worker can mark its machine verdict as a final assistant message.
+function isApprovalVerdict(text) {
+  if (!text.startsWith('{')) return false
+  try {
+    const value=JSON.parse(text)
+    return ['allow','deny','escalate'].includes(value?.outcome)
+      && Object.keys(value).every(key=>['outcome','rationale','reason','risk_level','user_authorization'].includes(key))
+  } catch {
+    return false
+  }
+}
+
 function wrappedQuestion(text) {
   if (!/^# Files mentioned by the user:\s/m.test(text.trimStart().split('\n',1)[0]+'\n')) return ''
   const marker = /^## My request:[ \t]*\r?\n/m.exec(text)
@@ -18,6 +30,7 @@ export function clientEvent(record, session) {
   const user=item.type==='UserMessage'
   if (!user && !(item.type==='AgentMessage' && item.phase==='final_answer')) return
   const raw=plain(item.content)
+  if (!user && isApprovalVerdict(raw)) return
   const text=user ? wrappedQuestion(raw)||raw : raw
   if (text) return {role:user?'user':'assistant',text,id:item.id}
 }
@@ -36,7 +49,7 @@ export function messages(row) {
       const wrapped=wrappedQuestion(raw)
       // Bare role:user also carries synthetic prompts. Require client evidence.
       result.push({role:'user',text:wrapped||raw,confirmed:!!wrapped,id:m.id})
-    } else if(m.role==='assistant' && m.phase==='final_answer') {
+    } else if(m.role==='assistant' && m.phase==='final_answer' && !isApprovalVerdict(raw)) {
       result.push({role:'assistant',text:raw,confirmed:true,id:m.id})
     }
   }
