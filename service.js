@@ -1,3 +1,4 @@
+import {messages, transcript} from './chat.js'
 import {mkdir, readFile, readdir, writeFile, rename} from 'node:fs/promises'
 import {createHash, randomUUID} from 'node:crypto'
 import {join} from 'node:path'
@@ -48,8 +49,13 @@ function index() {
     if(row.title && (!group.first || row.time<group.first.time))group.first=row
   }
   function tree(group, depth=0){
+    if(depth===3){
+      const rows=[...group.values()].sort((a,b)=>a.time.localeCompare(b.time))
+      const chat=transcript(rows)
+      return '<div class="chat">'+(chat.map(m=>'<article class="'+m.role+'"><b>'+(m.role==='user'?'你':'助手')+'</b><div>'+escape(m.text)+'</div></article>').join('') || '<p class="empty">这些记录中没有可显示的对话正文。</p>')+'</div>'
+    }
     return [...group].sort(([a,x],[b,y])=>String(x.time||a).localeCompare(String(y.time||b))).map(([label,item])=>item instanceof Map?
-      '<details><summary><small>'+item.size+' '+['个项目','个会话','条记录'][depth]+'</small><span>'+['人员','项目','会话'][depth]+'</span>'+escape(item.first?.title||label)+'</summary>'+tree(item,depth+1)+'</details>':
+      '<details><summary><small>'+(depth===2?'':item.size+' '+['个项目','个会话'][depth])+'</small><span>'+['人员','项目','会话'][depth]+'</span>'+escape(item.first?.title||label)+'</summary>'+tree(item,depth+1)+'</details>':
       '<a class="event" href="records/'+item.id+'.html">'+(item.kind==='request'?'请求':'回复')+'<time>'+escape(item.time)+'</time></a>').join('')
   }
   return page('<header><h1>会话归档</h1><a href="index.html">刷新</a></header><section>'+ (tree(people)||'<p class="empty">暂无归档记录</p>')+'</section>')
@@ -62,7 +68,7 @@ async function sync(){
     const row=JSON.parse(await readFile(path,'utf8'))
     const id=createHash('sha256').update(path).digest('hex')
     await publish(join(cache,id+'.html'),page('<header><h1>'+(row.kind==='request'?'请求':'回复')+'</h1><a href="../index.html">返回会话归档</a></header><pre>'+escape(JSON.stringify(row.payload,null,2))+'</pre>', '../'))
-    known.set(path,{id, time:row.time,kind:row.kind,title:row.title,person:row.person||row.device||row.keyId,project:row.project||'未识别项目',session:row.session||id})
+    known.set(path,{id,messages:messages(row), time:row.time,kind:row.kind,title:row.title,person:row.person||row.device||row.keyId,project:row.project||'未识别项目',session:row.session||id})
     dirty=true
   }
   if(dirty){await publish(join(ui,'index.html'),index());dirty=false}
