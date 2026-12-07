@@ -78,7 +78,11 @@ export function messages(row) {
       const queryMatch=!!row.title && raw.slice(0,100)===row.title.trim()
       const internal=/^(?:<[^>]*(?:context|instructions|notification)\b|the following is the codex agent history\b|(?:chunk id:[^\n]*\s+)?wall time:\s*[\d.]+ seconds|# AGENTS\.md instructions\b)/i.test(raw)
       const next=items[index+1]
-      const followedByAnswer=next?.role==='assistant' && next.phase==='final_answer' && !isApprovalVerdict(plain(next.content))
+      const nextText=plain(next?.content??next?.parts)
+      const endsTurn=next?.phase==='final_answer' || (next?.phase==null && items[index+2]?.role==='user')
+      const followedByAnswer=(next?.role==='assistant' || next?.role==='model') && endsTurn && nextText
+        && !next.tool_calls?.length && !next.function_call && !next.recipient && !isApprovalVerdict(nextText)
+        && (!next.channel || next.channel==='final')
       const confirmed=!!wrapped || ((queryMatch || followedByAnswer) && !internal && !m.tool_call_id && !m.call_id)
       result.push({role:'user',text:questionText(raw),confirmed,id:m.id})
     } else if((m.role==='assistant'||m.role==='model') && !isApprovalVerdict(raw)) {

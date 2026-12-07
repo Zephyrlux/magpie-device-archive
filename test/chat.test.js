@@ -66,5 +66,5 @@ test('recover counterpart from matching native turn only',()=>{
 test('history with alternating user and unphased assistant messages',()=>{
   const input=[{role:'user',content:'左右滑动'},{role:'assistant',content:'已调整'},{role:'user',content:'标题宽度改成 155'}]
   const row={kind:'request',title:input[2].content,payload:{input}}
-  assert.deepEqual(messages(row).filter(m=>m.confirmed).map(m=>m.text),['已调整','标题宽度改成 155'])
+  assert.deepEqual(messages(row).filter(m=>m.confirmed).map(m=>m.text),['左右滑动','已调整','标题宽度改成 155'])
 })
