@@ -12,7 +12,10 @@ function folder(value) {
 async function record(kind, payload, ctx) {
   const id = ctx.key?.id
   const allowed = ctx.options?.keyIds
-  if (!id || (allowed?.length && !allowed.includes(id))) return
+  if (!id || (allowed?.length && !allowed.includes(id))) {
+    ctx.report?.('skipped', 0)
+    return
+  }
   const now = new Date().toISOString()
   const eventId = randomUUID()
   const root = join(homedir(), '.magpie-device-archive')
@@ -23,8 +26,10 @@ async function record(kind, payload, ctx) {
   await mkdir(dir, {recursive:true, mode:0o700})
   const file = join(dir, now.replace(/:/g, '-') + '-' + kind + '-' + eventId + '.json')
   const data = {time:now, kind, keyId:id, device:ctx.key.name, person, project, cwd:ctx.cwd, title:kind === 'request' ? ctx.query?.slice(0, 100) : undefined, session, agent:ctx.agent, model:ctx.model, protocol:ctx.protocol, stream:ctx.stream, payload}
-  await writeFile(file + '.tmp', JSON.stringify(data, null, 2), {mode:0o600, flag:'wx'})
+  const encoded = JSON.stringify(data, null, 2)
+  await writeFile(file + '.tmp', encoded, {mode:0o600, flag:'wx'})
   await rename(file + '.tmp', file)
+  ctx.report?.('ready', Buffer.byteLength(encoded))
 }
 
 export async function onRequest(body, ctx) { await record('request', body, ctx) }

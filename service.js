@@ -83,18 +83,9 @@ async function start(options){
     port = server.address().port
   }
   try{
-    const target=new URL('./ui/launch.js',import.meta.url)
+    const target=new URL('./ui/runtime.js',import.meta.url)
     const temp=new URL('./launch-'+token+'.tmp',target)
-    const launch = `(async()=>{
-      await magpie.ready
-      const options=await magpie.options.get()
-      if(magpie.service && (Number(options.archivePort)||${defaultPort})!==${port}){
-        await magpie.options.set({...options,archivePort:${port}})
-        location.reload()
-        return
-      }
-      location.replace(new URL((magpie.service||"http://127.0.0.1:${port}/")+"?access=${token}",location.href))
-    })().catch(()=>{document.querySelector("p").textContent="归档服务未就绪，请重新打开会话归档。"})`
+    const launch = 'globalThis.archiveRuntime=' + JSON.stringify({port,token})
     await writeFile(temp,launch,{mode:0o600})
     await rename(temp,target)
   }catch(error){server.close();throw error}
