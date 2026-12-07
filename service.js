@@ -1,93 +1,82 @@
-import {createServer} from 'node:http'
-import {randomBytes,createHash} from 'node:crypto'
-import {readdir,readFile,writeFile,rename} from 'node:fs/promises'
-import {homedir} from 'node:os'
+import {mkdir, readFile, readdir, writeFile, rename} from 'node:fs/promises'
+import {createHash, randomUUID} from 'node:crypto'
 import {join} from 'node:path'
+import {homedir} from 'node:os'
+import {fileURLToPath} from 'node:url'
 
-const defaultPort = 43528
-let startup
-const root = join(homedir(), '.magpie-device-archive')
-const escape = value => String(value ?? '').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
+const archive = join(homedir(), '.magpie-device-archive')
+const ui = fileURLToPath(new URL('./ui/', import.meta.url))
+const cache = join(ui, 'records')
+const known = new Map()
+let starting
+let dirty = true
 
-async function* records(dir=root) {
+function escape(value) {
+  return String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'}[c]))
+}
+
+function page(body) {
+  return '<!doctype html><html lang="zh"><meta charset="utf-8"><meta name="referrer" content="no-referrer"><title>会话归档</title><style>:root{color-scheme:light dark;font:15px system-ui}body{padding:1rem 2rem}summary,a{cursor:pointer}details,p{margin:.65rem 1rem}pre{white-space:pre-wrap;overflow-wrap:anywhere}a{color:inherit}</style><body>'+body+'</body></html>'
+}
+
+async function publish(path, content) {
+  const temp = path+'.'+randomUUID()+'.tmp'
+  await writeFile(temp, content, {mode:0o600,flag:'wx'})
+  await rename(temp,path)
+}
+
+async function* files(dir) {
   let entries
   try { entries = await readdir(dir,{withFileTypes:true}) }
-  catch(e){if(e.code==='ENOENT')return;throw e}
-  for(const entry of entries){
-    const path=join(dir,entry.name)
-    if(entry.isDirectory()) yield* records(path)
-    else if(entry.isFile() && entry.name.endsWith('.json')) yield path
+  catch(error){if(error.code==='ENOENT')return;throw error}
+  for(const e of entries){
+    const path=join(dir,e.name)
+    if(e.isDirectory()) yield* files(path)
+    else if(e.isFile() && e.name.endsWith('.json')) yield path
   }
 }
 
-async function render(selected, token){
-  const groups=new Map()
-  for await(const path of records()){
-    const id=createHash('sha256').update(path).digest('hex')
-    if(selected && selected!==id)continue
+function index() {
+  const people=new Map()
+  for(const row of known.values()){
+    let group=people
+    for(const label of [row.person,row.project,row.session]){
+      if(!group.has(label))group.set(label,new Map())
+      group=group.get(label)
+    }
+    group.set(row.id,row)
+    if(row.title && (!group.first || row.time<group.first.time))group.first=row
+  }
+  function tree(group){
+    return [...group].sort(([a,x],[b,y])=>String(x.time||a).localeCompare(String(y.time||b))).map(([label,item])=>item instanceof Map?
+      '<details><summary>'+escape(item.first?.title||label)+'</summary>'+tree(item)+'</details>':
+      '<p><a href="records/'+item.id+'.html">'+escape(item.time)+' · '+(item.kind==='request'?'请求':'回复')+'</a></p>').join('')
+  }
+  return page('<h2>会话归档</h2><a href="index.html">刷新</a>'+ (tree(people)||'<p>暂无归档记录</p>'))
+}
+
+async function sync(){
+  await mkdir(cache,{recursive:true,mode:0o700})
+  for await(const path of files(archive)){
+    if(known.has(path))continue
     const row=JSON.parse(await readFile(path,'utf8'))
-    if(selected)return '<a href="?access='+token+'">返回会话归档</a><pre>'+escape(JSON.stringify(row.payload,null,2))+'</pre>'
-    let node=groups
-    for(const label of [row.person||row.device||row.keyId,row.project||'未识别项目',row.session||id]){
-      if(!node.has(label))node.set(label,new Map())
-      node=node.get(label)
-    }
-    node.set(id,row.time+' · '+(row.kind==='request'?'请求':'回复'))
-    if(row.title && (!node.first || row.time<node.first.time))node.first={time:row.time,title:row.title}
+    const id=createHash('sha256').update(path).digest('hex')
+    await publish(join(cache,id+'.html'),page('<a href="../index.html">返回会话归档</a><pre>'+escape(JSON.stringify(row.payload,null,2))+'</pre>'))
+    known.set(path,{id, time:row.time,kind:row.kind,title:row.title,person:row.person||row.device||row.keyId,project:row.project||'未识别项目',session:row.session||id})
+    dirty=true
   }
-  function tree(map){
-    return [...map].sort((a,b)=>String(a[1] instanceof Map?a[0]:a[1]).localeCompare(String(b[1] instanceof Map?b[0]:b[1]))).map(([key,value])=>value instanceof Map?
-      '<details><summary>'+escape(value.first?.title||key)+'</summary>'+tree(value)+'</details>':
-      '<p><a href="?access='+token+'&amp;event='+key+'">'+escape(value)+'</a></p>').join('')
-  }
-  return tree(groups)||'<p>暂无归档。使用网关密钥发起一次对话后刷新此页。</p>'
+  if(dirty){await publish(join(ui,'index.html'),index());dirty=false}
 }
 
-export async function ArchiveService(input, options = {}){
-  if (!startup) startup = start(options).catch(error => { startup = undefined; throw error })
-  await startup
-  return {}
-}
-
-async function start(options){
-  const preferred = Number(options.archivePort) || defaultPort
-  let port = preferred
-  const token=randomBytes(32).toString('hex')
-  const server=createServer(async(req,res)=>{
-    res.setHeader('Cache-Control','no-store')
-    res.setHeader('Referrer-Policy','no-referrer')
-    res.setHeader('Content-Security-Policy',"default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'")
-    const url=new URL(req.url,'http://localhost')
-    if(req.method!=='GET'||req.headers.host!=='127.0.0.1:'+port||url.pathname!=='/'||url.searchParams.get('access')!==token){
-      res.writeHead(404).end();return
+export async function ArchiveService(){
+  if(!starting)starting=(async()=>{
+    await sync()
+    const tick=async()=>{
+      try{await sync()}catch{console.error('Magpie archive index refresh failed')}
+      setTimeout(tick,5000).unref()
     }
-    try{
-      const content=await render(url.searchParams.get('event'), token)
-      res.setHeader('Content-Type','text/html; charset=utf-8')
-      res.end('<!doctype html><meta charset=utf-8><title>会话归档</title><style>:root{color-scheme:light dark;font:15px system-ui}body{margin:2rem}details,p{padding:.4rem 1rem}summary{cursor:pointer}a{color:inherit}pre{white-space:pre-wrap;overflow-wrap:anywhere}</style><h2>会话归档</h2><a href="?access='+token+'">刷新</a>'+content)
-    }catch{res.writeHead(500).end('Archive read failed')}
-  })
-  function listen(number){
-    return new Promise((ok, fail)=>{
-      server.once('error', fail)
-      server.listen(number,'127.0.0.1',()=>{
-        server.removeListener('error', fail)
-        ok()
-      })
-    })
-  }
-  try { await listen(preferred) }
-  catch(error){
-    if(error.code !== 'EADDRINUSE' && !/port.*in use/i.test(error.message))throw error
-    await listen(0)
-    port = server.address().port
-  }
-  try{
-    const target=new URL('./ui/runtime.js',import.meta.url)
-    const temp=new URL('./launch-'+token+'.tmp',target)
-    const launch = 'globalThis.archiveRuntime=' + JSON.stringify({port,token})
-    await writeFile(temp,launch,{mode:0o600})
-    await rename(temp,target)
-  }catch(error){server.close();throw error}
+    setTimeout(tick,5000).unref()
+  })().catch(error=>{starting=undefined;throw error})
+  await starting
   return {}
 }
