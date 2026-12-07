@@ -46,3 +46,6 @@ article div { margin-top:4px; padding:9px 13px; background:var(--panel); border:
 .activity.active::before{background:#55b780}
 
 .chat time{font-size:11px;font-weight:400;color:var(--muted);margin-inline-start:5px;font-variant-numeric:tabular-nums}
+summary.new-reply .row-text::after,.chat article.fresh b::after{content:'新回复';margin-left:8px;color:var(--magpie-accent,#9994ec);font-size:11px}
+summary.waiting:not(.new-reply) .row-text::after{content:'等待回复归档';margin-left:8px;font-size:11px;color:var(--muted)}
+.pending{color:var(--muted);font-size:12px;margin:0}

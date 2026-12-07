@@ -51,7 +51,7 @@ function messageTime(message){
   return '<time datetime="'+date.toISOString()+'" title="北京时间 · '+(archive?'网关首次记录':'客户端消息时间')+'">'+(archive?'首次记录 ':'')+messageClock.format(date)+'</time>'
 }
 
-function index() {
+function index(revision) {
   const people=new Map()
   for(const row of known.values()){
     let group=people
@@ -64,11 +64,13 @@ function index() {
     group.set(row.id,row)
     if(row.title && (!group.first || row.time<group.first.time))group.first=row
   }
-  function tree(group, depth=0){
+  function tree(group, depth=0, ancestors=[]){
     if(depth===3){
       const rows=[...group.values()].sort((a,b)=>a.time.localeCompare(b.time))
       const chat=transcript(rows,sources.get(rows[0].session))
-      return '<div class="chat">'+(chat.map(m=>'<article class="'+m.role+'"><b>'+(m.role==='user'?'你':'助手')+' '+messageTime(m)+'</b><div>'+(m.role==='assistant'?answerHtml(m,escape):escape(m.text))+'</div></article>').join('') || '<p class="empty">现有记录中没有可确认的用户提问或最终回答。</p>')+'</div>'
+      const latest=rows.at(-1)
+      const waiting=latest.kind==='request' ? '<p class="pending" data-start="'+Date.parse(latest.time)+'">等待回复归档</p>' : ''
+      return '<div class="chat">'+(chat.map(m=>'<article class="'+m.role+'"><b>'+(m.role==='user'?'你':'助手')+' '+messageTime(m)+'</b><div>'+(m.role==='assistant'?answerHtml(m,escape):escape(m.text))+'</div></article>').join('') || '<p class="empty">现有记录中没有可确认的用户提问或最终回答。</p>')+waiting+'</div>'
     }
     return [...group].sort((a,b)=>(depth===0?(b[1].lastCall||'').localeCompare(a[1].lastCall||''):b[1].latest.localeCompare(a[1].latest))).map(([label,item])=>{
       const path=String(label).replaceAll('\\','/').replace(/\/$/,'')
@@ -82,10 +84,12 @@ function index() {
       const count=depth<2 ? item.size+[' 个项目',' 个会话'][depth] : ''
       const date=new Date(item.latest)
       const when=Number.isNaN(date.getTime())?'':date.toLocaleString('zh-CN',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'})
-      return '<details><summary title="'+escape(label)+'"><div class="row-text"><strong>'+escape(name)+'</strong> <em>'+escape(parent)+'</em>'+state+'</div><small>'+(depth===0?'最近调用 '+escape(lastCall):escape(when))+(count?'<br>'+count:'')+'</small></summary>'+tree(item,depth+1)+'</details>'
+      const branch=[...ancestors,label]
+      const key=createHash('sha256').update(JSON.stringify(branch)).digest('hex').slice(0,24)
+      return '<details data-key="'+key+'"><summary title="'+escape(label)+'"><div class="row-text"><strong>'+escape(name)+'</strong> <em>'+escape(parent)+'</em>'+state+'</div><small>'+(depth===0?'最近调用 '+escape(lastCall):escape(when))+(count?'<br>'+count:'')+'</small></summary>'+tree(item,depth+1,branch)+'</details>'
     }).join('')
   }
-  return page('<header><h1>会话归档</h1><a href="index.html">刷新</a></header><section>'+ (tree(people)||'<p class="empty">暂无归档记录</p>')+'</section>')
+  return page('<header data-revision="'+revision+'"><h1>会话归档</h1><a href="index.html">刷新</a></header><section>'+ (tree(people)||'<p class="empty">暂无归档记录</p>')+'</section>')
 }
 
 async function sync(){
@@ -105,7 +109,12 @@ async function sync(){
     const events=await clientEvents(session)
     if(events.length && sources.get(session)!==events){sources.set(session,events);dirty=true}
   }
-  if(dirty){await publish(join(ui,'index.html'),index());dirty=false}
+  if(dirty){
+    const revision=randomUUID()
+    await publish(join(ui,'index.html'),index(revision))
+    await publish(join(ui,'revision.js'),'globalThis.archiveRevision='+JSON.stringify(revision))
+    dirty=false
+  }
 }
 
 export async function ArchiveService(){
