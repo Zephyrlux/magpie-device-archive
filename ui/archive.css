@@ -41,3 +41,6 @@ article div { margin-top:4px; padding:9px 13px; background:var(--panel); border:
 .asset {display:grid;gap:5px;margin-top:10px;padding-top:8px;border-top:1px solid var(--line)}
 .asset img {max-width:100%;max-height:400px;object-fit:contain;justify-self:start}
 .asset code {font-size:12px;overflow-wrap:anywhere}
+.activity{display:inline-flex;align-items:center;gap:5px;margin-left:8px;color:var(--muted);font-size:12px}
+.activity::before{content:'';width:6px;height:6px;border-radius:50%;background:currentColor}
+.activity.active::before{background:#55b780}

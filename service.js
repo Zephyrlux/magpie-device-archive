@@ -20,7 +20,7 @@ function escape(value) {
 }
 
 function page(body, prefix = "") {
-  return '<!doctype html><html lang="zh"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>会话归档</title><script src="'+prefix+'_magpie/bridge.js"></script><link rel="stylesheet" href="'+prefix+'archive.css"></head><body><main>'+body+'</main></body></html>'
+  return '<!doctype html><html lang="zh"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>会话归档</title><script src="'+prefix+'_magpie/bridge.js"></script><link rel="stylesheet" href="'+prefix+'archive.css"></head><body><main>'+body+'</main>'+(!prefix?'<script src="activity.js"></script>':'')+'</body></html>'
 }
 
 async function publish(path, content) {
@@ -48,7 +48,7 @@ function index() {
       if(!group.has(label))group.set(label,new Map())
       group=group.get(label)
       if(!group.latest || row.time>group.latest) group.latest=row.time
-      if(row.title && (!group.preview || row.time>group.preview.time)) group.preview=row
+      if(row.kind==='request' && (!group.lastCall || row.time>group.lastCall)) group.lastCall=row.time
     }
     group.set(row.id,row)
     if(row.title && (!group.first || row.time<group.first.time))group.first=row
@@ -64,11 +64,14 @@ function index() {
       const slash=depth===1 ? path.lastIndexOf('/') : -1
       const name=depth===2 ? item.first?.title||label : slash>=0 ? path.slice(slash+1)||label : label
       const parent=slash>=0 ? path.slice(0,slash).replace(/^\/(Users|home)\/[^/]+/, '~') : ''
-      const preview=depth===1 ? item.preview?.title : ''
+      const call=new Date(item.lastCall)
+      const validCall=Number.isFinite(call.getTime())
+      const state=depth===0 ? '<span class="activity" data-call="'+(validCall?call.getTime():'')+'">'+(validCall?'已调用':'暂无调用')+'</span>' : ''
+      const lastCall=validCall ? call.toLocaleString('zh-CN',{hour12:false}) : '暂无记录'
       const count=depth<2 ? item.size+[' 个项目',' 个会话'][depth] : ''
       const date=new Date(item.latest)
       const when=Number.isNaN(date.getTime())?'':date.toLocaleString('zh-CN',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'})
-      return '<details><summary title="'+escape(label)+'"><div class="row-text"><strong>'+escape(name)+'</strong> <em>'+escape(parent)+'</em>'+(preview?'<div class="preview">'+escape(preview)+'</div>':'')+'</div><small>'+escape(when)+(count?'<br>'+count:'')+'</small></summary>'+tree(item,depth+1)+'</details>'
+      return '<details><summary title="'+escape(label)+'"><div class="row-text"><strong>'+escape(name)+'</strong> <em>'+escape(parent)+'</em>'+state+'</div><small>'+(depth===0?'最近调用 '+escape(lastCall):escape(when))+(count?'<br>'+count:'')+'</small></summary>'+tree(item,depth+1)+'</details>'
     }).join('')
   }
   return page('<header><h1>会话归档</h1><a href="index.html">刷新</a></header><section>'+ (tree(people)||'<p class="empty">暂无归档记录</p>')+'</section>')
