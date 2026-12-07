@@ -4,7 +4,8 @@ import {readdir,readFile,writeFile,rename} from 'node:fs/promises'
 import {homedir} from 'node:os'
 import {join} from 'node:path'
 
-const port = 43527
+const defaultPort = 43528
+let startup
 const root = join(homedir(), '.magpie-device-archive')
 const escape = value => String(value ?? '').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
 
@@ -42,7 +43,15 @@ async function render(selected, token){
   return tree(groups)||'<p>暂无归档。使用网关密钥发起一次对话后刷新此页。</p>'
 }
 
-export async function ArchiveService(){
+export async function ArchiveService(input, options = {}){
+  if (!startup) startup = start(options).catch(error => { startup = undefined; throw error })
+  await startup
+  return {}
+}
+
+async function start(options){
+  const preferred = Number(options.archivePort) || defaultPort
+  let port = preferred
   const token=randomBytes(32).toString('hex')
   const server=createServer(async(req,res)=>{
     res.setHeader('Cache-Control','no-store')
@@ -58,11 +67,35 @@ export async function ArchiveService(){
       res.end('<!doctype html><meta charset=utf-8><title>会话归档</title><style>:root{color-scheme:light dark;font:15px system-ui}body{margin:2rem}details,p{padding:.4rem 1rem}summary{cursor:pointer}a{color:inherit}pre{white-space:pre-wrap;overflow-wrap:anywhere}</style><h2>会话归档</h2><a href="?access='+token+'">刷新</a>'+content)
     }catch{res.writeHead(500).end('Archive read failed')}
   })
-  await new Promise((ok,fail)=>{server.once('error',fail);server.listen(port,'127.0.0.1',ok)})
+  function listen(number){
+    return new Promise((ok, fail)=>{
+      server.once('error', fail)
+      server.listen(number,'127.0.0.1',()=>{
+        server.removeListener('error', fail)
+        ok()
+      })
+    })
+  }
+  try { await listen(preferred) }
+  catch(error){
+    if(error.code !== 'EADDRINUSE' && !/port.*in use/i.test(error.message))throw error
+    await listen(0)
+    port = server.address().port
+  }
   try{
     const target=new URL('./ui/launch.js',import.meta.url)
-    const temp=new URL('./launch.tmp',target)
-    await writeFile(temp,'(async()=>{await magpie.ready;location.replace(new URL((magpie.service||"http://127.0.0.1:'+port+'/")+'+JSON.stringify('?access='+token)+',location.href))})()', {mode:0o600})
+    const temp=new URL('./launch-'+token+'.tmp',target)
+    const launch = `(async()=>{
+      await magpie.ready
+      const options=await magpie.options.get()
+      if(magpie.service && (Number(options.archivePort)||${defaultPort})!==${port}){
+        await magpie.options.set({...options,archivePort:${port}})
+        location.reload()
+        return
+      }
+      location.replace(new URL((magpie.service||"http://127.0.0.1:${port}/")+"?access=${token}",location.href))
+    })().catch(()=>{document.querySelector("p").textContent="归档服务未就绪，请重新打开会话归档。"})`
+    await writeFile(temp,launch,{mode:0o600})
     await rename(temp,target)
   }catch(error){server.close();throw error}
   return {}
