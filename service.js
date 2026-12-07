@@ -44,6 +44,8 @@ function index() {
     for(const label of [row.person,row.project,row.session]){
       if(!group.has(label))group.set(label,new Map())
       group=group.get(label)
+      if(!group.latest || row.time>group.latest) group.latest=row.time
+      if(row.title && (!group.preview || row.time>group.preview.time)) group.preview=row
     }
     group.set(row.id,row)
     if(row.title && (!group.first || row.time<group.first.time))group.first=row
@@ -54,9 +56,17 @@ function index() {
       const chat=transcript(rows)
       return '<div class="chat">'+(chat.map(m=>'<article class="'+m.role+'"><b>'+(m.role==='user'?'你':'助手')+'</b><div>'+escape(m.text)+'</div></article>').join('') || '<p class="empty">这些记录中没有可显示的对话正文。</p>')+'</div>'
     }
-    return [...group].sort(([a,x],[b,y])=>String(x.time||a).localeCompare(String(y.time||b))).map(([label,item])=>item instanceof Map?
-      '<details><summary><small>'+(depth===2?'':item.size+' '+['个项目','个会话'][depth])+'</small><span>'+['人员','项目','会话'][depth]+'</span>'+escape(item.first?.title||label)+'</summary>'+tree(item,depth+1)+'</details>':
-      '<a class="event" href="records/'+item.id+'.html">'+(item.kind==='request'?'请求':'回复')+'<time>'+escape(item.time)+'</time></a>').join('')
+    return [...group].sort((a,b)=>b[1].latest.localeCompare(a[1].latest)).map(([label,item])=>{
+      const path=String(label).replaceAll('\\','/').replace(/\/$/,'')
+      const slash=depth===1 ? path.lastIndexOf('/') : -1
+      const name=depth===2 ? item.first?.title||label : slash>=0 ? path.slice(slash+1)||label : label
+      const parent=slash>=0 ? path.slice(0,slash).replace(/^\/(Users|home)\/[^/]+/, '~') : ''
+      const preview=depth<2 ? item.preview?.title : ''
+      const count=depth<2 ? item.size+[' 个项目',' 个会话'][depth] : ''
+      const date=new Date(item.latest)
+      const when=Number.isNaN(date.getTime())?'':date.toLocaleString('zh-CN',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'})
+      return '<details><summary title="'+escape(label)+'"><div class="row-text"><strong>'+escape(name)+'</strong> <em>'+escape(parent)+'</em>'+(preview?'<div class="preview">'+escape(preview)+'</div>':'')+'</div><small>'+escape(when)+(count?'<br>'+count:'')+'</small></summary>'+tree(item,depth+1)+'</details>'
+    }).join('')
   }
   return page('<header><h1>会话归档</h1><a href="index.html">刷新</a></header><section>'+ (tree(people)||'<p class="empty">暂无归档记录</p>')+'</section>')
 }
