@@ -19,3 +19,13 @@ test('approval worker final answers are excluded in replies, replay and client e
   assert.equal(clientEvent({type:'event_msg',payload:{type:'item_completed',thread_id:'s',item:{type:'AgentMessage',id:'1',phase:'final_answer',content:verdict}}},'s'),undefined)
   assert.equal(messages({kind:'reply',payload:{output:[{...item,content:'例如 '+verdict}]}}).length,1)
 })
+
+test('timestamps prefer client event time and retain first archive observation across replays',()=>{
+  const text='回答', msg={role:'assistant',text,confirmed:true}
+  const first='2026-12-07T01:02:03.000Z', later='2026-12-07T01:08:00.000Z'
+  const rows=[first,later].map(time=>({time,messages:[msg]}))
+  assert.equal(transcript(rows)[0].time,first)
+  const event=clientEvent({type:'event_msg',timestamp:later,payload:{type:'item_completed',thread_id:'s',completed_at_ms:Date.parse(first)-500,item:{id:'1',type:'AgentMessage',phase:'final_answer',content:text}}},'s')
+  assert.equal(transcript(rows,[event])[0].time,'2026-12-07T01:02:02.500Z')
+  assert.equal(transcript(rows,[event])[0].source,'client')
+})

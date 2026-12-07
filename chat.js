@@ -32,7 +32,9 @@ export function clientEvent(record, session) {
   const raw=plain(item.content)
   if (!user && isApprovalVerdict(raw)) return
   const text=user ? wrappedQuestion(raw)||raw : raw
-  if (text) return {role:user?'user':'assistant',text,id:item.id}
+  const timestamp=(user?p.started_at_ms:p.completed_at_ms) ?? record.timestamp
+  const date=new Date(timestamp ?? NaN)
+  if (text) return {role:user?'user':'assistant',text,id:item.id,...(Number.isFinite(date.getTime())?{time:date.toISOString(),source:'client'}:{})}
 }
 
 export function messages(row) {
@@ -58,8 +60,13 @@ export function messages(row) {
 
 export function transcript(rows, events=[]) {
   const key=m=>JSON.stringify([m.role,m.text || m.id])
-  const evidence=new Set(rows.flatMap(r=>r.messages.map(key)))
-  const native=events.filter(m=>evidence.has(key(m)))
+  rows=rows.map(row=>({...row,messages:row.messages.map(m=>({...m,time:row.time,source:'archive'}))}))
+  const firstSeen=new Map()
+  for(const row of rows) for(const m of row.messages) {
+    if(!firstSeen.has(key(m))) firstSeen.set(key(m),m.time)
+  }
+  const evidence=firstSeen
+  const native=events.filter(m=>evidence.has(key(m))).map(m=>m.time?m:{...m,time:firstSeen.get(key(m)),source:'archive'})
   if (native.length) {
     const replies=rows.flatMap(r=>r.messages).filter(m=>m.attachments?.length)
     return native.map(m=>{

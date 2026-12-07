@@ -40,6 +40,17 @@ async function* files(dir) {
   }
 }
 
+const messageClock=new Intl.DateTimeFormat('zh-CN',{
+  timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit',
+  hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'
+})
+function messageTime(message){
+  const date=new Date(message.time ?? NaN)
+  if(!Number.isFinite(date.getTime()))return '<time>时间未知</time>'
+  const archive=message.source==='archive'
+  return '<time datetime="'+date.toISOString()+'" title="北京时间 · '+(archive?'网关首次记录':'客户端消息时间')+'">'+(archive?'首次记录 ':'')+messageClock.format(date)+'</time>'
+}
+
 function index() {
   const people=new Map()
   for(const row of known.values()){
@@ -57,7 +68,7 @@ function index() {
     if(depth===3){
       const rows=[...group.values()].sort((a,b)=>a.time.localeCompare(b.time))
       const chat=transcript(rows,sources.get(rows[0].session))
-      return '<div class="chat">'+(chat.map(m=>'<article class="'+m.role+'"><b>'+(m.role==='user'?'你':'助手')+'</b><div>'+(m.role==='assistant'?answerHtml(m,escape):escape(m.text))+'</div></article>').join('') || '<p class="empty">现有记录中没有可确认的用户提问或最终回答。</p>')+'</div>'
+      return '<div class="chat">'+(chat.map(m=>'<article class="'+m.role+'"><b>'+(m.role==='user'?'你':'助手')+' '+messageTime(m)+'</b><div>'+(m.role==='assistant'?answerHtml(m,escape):escape(m.text))+'</div></article>').join('') || '<p class="empty">现有记录中没有可确认的用户提问或最终回答。</p>')+'</div>'
     }
     return [...group].sort((a,b)=>b[1].latest.localeCompare(a[1].latest)).map(([label,item])=>{
       const path=String(label).replaceAll('\\','/').replace(/\/$/,'')
