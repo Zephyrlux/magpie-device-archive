@@ -44,10 +44,16 @@ export function messages(row) {
 }
 
 export function transcript(rows, events=[]) {
-  const key=m=>JSON.stringify([m.role,m.text])
+  const key=m=>JSON.stringify([m.role,m.text || m.id])
   const evidence=new Set(rows.flatMap(r=>r.messages.map(key)))
   const native=events.filter(m=>evidence.has(key(m)))
-  if (native.length) return native
+  if (native.length) {
+    const replies=rows.flatMap(r=>r.messages).filter(m=>m.attachments?.length)
+    return native.map(m=>{
+      const matches=replies.filter(r=>r.id===m.id || (m.text && r.text===m.text))
+      return matches.length===1 ? {...m,attachments:matches[0].attachments} : m
+    }).concat(replies.filter(m=>!m.text && !native.some(n=>n.id===m.id)).filter((m,i,a)=>a.findIndex(n=>n.id===m.id)===i))
+  }
   const seenIds=new Set(), counts=new Map(), chat=[]
   for(const row of rows){
     const occurrences=new Map()

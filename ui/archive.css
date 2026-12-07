@@ -38,3 +38,6 @@ article div { margin-top:4px; padding:9px 13px; background:var(--panel); border:
 .assistant { align-self:flex-start }
 :focus-visible { outline:2px solid var(--magpie-accent,Highlight); outline-offset:-2px }
 @media(max-width:520px){main{padding:12px 8px}summary{gap:6px;padding:8px}details details>summary{padding-left:16px}details details details>summary{padding-left:24px}em{display:block;margin:0}}
+.asset {display:grid;gap:5px;margin-top:10px;padding-top:8px;border-top:1px solid var(--line)}
+.asset img {max-width:100%;max-height:400px;object-fit:contain;justify-self:start}
+.asset code {font-size:12px;overflow-wrap:anywhere}
