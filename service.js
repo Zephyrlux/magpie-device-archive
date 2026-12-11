@@ -1,7 +1,7 @@
 import {collect, answerHtml} from './attachments.js'
 import {clientEvents} from './client-events.js'
 import {messages, transcript} from './chat.js'
-import {mkdir, readFile, readdir, writeFile, rename} from 'node:fs/promises'
+import { readFile, readdir, writeFile, rename} from 'node:fs/promises'
 import {createHash, randomUUID} from 'node:crypto'
 import {join} from 'node:path'
 import {homedir} from 'node:os'
@@ -9,10 +9,9 @@ import {fileURLToPath} from 'node:url'
 
 const archive = join(homedir(), '.magpie-device-archive')
 const ui = fileURLToPath(new URL('./ui/', import.meta.url))
-const cache = join(ui, 'records')
 const known = new Map()
 const sources=new Map()
-let starting
+let started=false
 let dirty = true
 
 function escape(value) {
@@ -93,12 +92,10 @@ function index(revision) {
 }
 
 async function sync(){
-  await mkdir(cache,{recursive:true,mode:0o700})
   for await(const path of files(archive)){
     if(known.has(path))continue
     const row=JSON.parse(await readFile(path,'utf8'))
     const id=createHash('sha256').update(path).digest('hex')
-    await publish(join(cache,id+'.html'),page('<header><h1>'+(row.kind==='request'?'请求':'回复')+'</h1><a href="../index.html">返回会话归档</a></header><pre>'+escape(JSON.stringify(row.payload,null,2))+'</pre>', '../'))
     const visible = messages(row)
     await collect(row,visible,ui)
     const title = visible.findLast(m=>m.role==='user' && m.confirmed)?.text.slice(0,100)
@@ -118,14 +115,14 @@ async function sync(){
 }
 
 export async function ArchiveService(){
-  if(!starting)starting=(async()=>{
-    await sync()
+  if(!started){
+    started=true
     const tick=async()=>{
-      try{await sync()}catch{console.error('Magpie archive index refresh failed')}
+      try{await sync()}catch(error){console.error('Magpie archive index refresh failed:',error?.code||error?.name)}
       setTimeout(tick,5000).unref()
     }
-    setTimeout(tick,5000).unref()
-  })().catch(error=>{starting=undefined;throw error})
-  await starting
+    // Registration has a 20-second deadline. Rebuild only after it returns.
+    setTimeout(tick,0).unref()
+  }
   return {}
 }
