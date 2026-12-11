@@ -77,7 +77,8 @@ function addRow(row){
     sessions.add(row.session)
 }
 
-function index(revision) {
+async function index(revision) {
+  const writes=[]
   function tree(group, depth=0, ancestors=[]){
     if(depth===3){
       const source=sources.get(ancestors[2])
@@ -86,9 +87,29 @@ function index(revision) {
       const chat=transcript(rows,sources.get(rows[0].session))
       const latest=rows.at(-1)
       const waiting=latest.kind==='request' ? '<p class="pending" data-start="'+Date.parse(latest.time)+'">等待回复归档</p>' : ''
-      group.source=source
-      group.html='<div class="chat">'+(chat.map(m=>'<article class="'+m.role+'"><b>'+(m.role==='user'?'你':'助手')+' '+messageTime(m)+'</b><div>'+(m.role==='assistant'?answerHtml(m,escape):escape(m.text))+'</div></article>').join('') || '<p class="empty">现有记录中没有可确认的用户提问或最终回答。</p>')+waiting+'</div>'
-      return group.html
+      // Keep message bodies outside the directory DOM. Content-addressed batches
+      // stay usable if the index is updated while a reader has a session open.
+      const chunks=[]
+      let batch='', replies=0
+      function flush(){
+        if(!batch)return
+        const id=createHash('sha256').update(batch).digest('hex')
+        chunks.push(id)
+        if(!group.chunks?.includes(id)){
+          const content='globalThis.archiveChunk('+JSON.stringify(id)+','+JSON.stringify(batch)+')'
+          writes.push(()=>publish(join(ui,'chat-'+id+'.js'),content))
+        }
+        batch=''
+      }
+      for(const m of chat){
+        if(m.role==='assistant')replies++
+        batch+='<article class="'+m.role+'"><b>'+(m.role==='user'?'你':'助手')+' '+messageTime(m)+'</b><div>'+(m.role==='assistant'?answerHtml(m,escape):escape(m.text))+'</div></article>'
+        if(batch.length>=32000)flush()
+      }
+      flush()
+      const html='<div class="chat" data-chunks="'+chunks.join(' ')+'" data-replies="'+replies+'">'+(chunks.length?'':'<p>尚无可显示的问答。</p>')+waiting+'</div>'
+      writes.push(()=>{group.source=source;group.chunks=chunks;group.html=html})
+      return html
     }
     return [...group].sort((a,b)=>(depth===0?(b[1].lastCall||'').localeCompare(a[1].lastCall||''):b[1].latest.localeCompare(a[1].latest))).map(([label,item])=>{
       const path=String(label).replaceAll('\\','/').replace(/\/$/,'')
@@ -107,7 +128,10 @@ function index(revision) {
       return '<details data-key="'+key+'"><summary title="'+escape(label)+'"><div class="row-text"><strong>'+escape(name)+'</strong> <em>'+escape(parent)+'</em>'+state+'</div><small>'+(depth===0?'最近调用 '+escape(lastCall):escape(when))+(count?'<br>'+count:'')+'</small></summary>'+tree(item,depth+1,branch)+'</details>'
     }).join('')
   }
-  return page('<header data-revision="'+revision+'"><h1>会话归档</h1><a href="index.html">刷新</a></header><section>'+ (tree(people)||'<p class="empty">暂无归档记录</p>')+'</section>')
+  const directory=tree(people)||'<p class="empty">暂无归档记录</p>'
+  for(const write of writes)await write()
+  await publish(join(ui,'directory.js'),'globalThis.archiveDirectory('+JSON.stringify(revision)+','+JSON.stringify(directory)+')')
+  return page('<header data-revision="'+revision+'"><h1>会话归档</h1><a href="index.html">刷新</a></header><section>'+directory+'</section>')
 }
 
 async function sync(){
@@ -128,7 +152,7 @@ async function sync(){
   }
   if(dirty){
     const revision=randomUUID()
-    await publish(join(ui,'index.html'),index(revision))
+    await publish(join(ui,'index.html'),await index(revision))
     await publish(join(ui,'revision.js'),'globalThis.archiveRevision='+JSON.stringify(revision))
     dirty=false
   }

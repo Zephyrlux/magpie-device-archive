@@ -1,71 +1,99 @@
-function refreshActivity() {
-  for(const badge of document.querySelectorAll('.activity[data-call]')){
-    if(!badge.dataset.call) continue
-    const elapsed=Date.now()-Number(badge.dataset.call)
-    const active=elapsed>=0 && elapsed<300000
-    badge.textContent=active?'近期活跃':'空闲'
-    badge.classList.toggle('active',active)
-    badge.title='按最近一次已归档请求判断，近 5 分钟有调用为近期活跃'
-  }
+const section=document.querySelector('main > section')
+const header=document.querySelector('header')
+const loads=new Map()
+const chunks=new Map()
+globalThis.archiveChunk=(id,html)=>chunks.set(id,html)
+function script(src){
+  if(loads.has(src))return loads.get(src)
+  const promise=new Promise((resolve,reject)=>{
+    const el=document.createElement('script')
+    el.onload=()=>{el.remove();resolve()}
+    el.onerror=()=>{el.remove();reject(Error('加载失败'))}
+    el.src=src
+    document.head.appendChild(el)
+  }).finally(()=>loads.delete(src))
+  loads.set(src,promise)
+  return promise
 }
-refreshActivity()
-setInterval(refreshActivity,15000)
-
-const branches=Array.from(document.querySelectorAll('details[data-key]'))
-const sessions=branches.filter(d=>d.querySelector(':scope > .chat'))
-const replyCount=d=>d.querySelectorAll(':scope > .chat > article.assistant').length
-function markReply(d){
-  while(d){
-    d.querySelector(':scope > summary').classList.add('new-reply')
-    d=d.parentElement.closest('details[data-key]')
-  }
+function button(label,fn){
+  const b=document.createElement('button')
+  b.textContent=label;b.onclick=fn
+  return b
 }
-function updatePending(){
-  for(const p of document.querySelectorAll('.pending')){
-    const recent=Date.now()-Number(p.dataset.start)<300000
-    p.hidden=!recent
-    p.closest('details').querySelector(':scope > summary').classList.toggle('waiting',recent)
-  }
-}
-updatePending()
-try{
-  if(location.hash.startsWith('#archive=')){
-    const state=JSON.parse(decodeURIComponent(location.hash.slice(9)))
-    for(const d of branches) d.open=state.open.includes(d.dataset.key)
-    for(const d of sessions){
-      const old=state.counts[d.dataset.key]||0
-      if(replyCount(d)>old || state.marked.includes(d.dataset.key)){
-        markReply(d)
-        for(const a of Array.from(d.querySelectorAll('article.assistant')).slice(old)) a.classList.add('fresh')
-      }
+async function populate(chat){
+  const branch=chat.parentElement
+  if(!branch.open || chat.dataset.busy)return
+  chat.dataset.busy='1'
+  const ids=chat.dataset.chunks.split(' ').filter(Boolean)
+  let pos=Number(chat.dataset.pos||0)
+  let status=chat.querySelector('.chunk-status')
+  if(!status){status=document.createElement('p');status.className='chunk-status';chat.append(status)}
+  try{
+    if(pos<ids.length){
+      status.textContent='正在加载会话…'
+      const id=ids[pos]
+      if(!chunks.has(id))await script('chat-'+id+'.js')
+      if(!chunks.has(id))throw Error('未收到正文')
+      status.insertAdjacentHTML('beforebegin',chunks.get(id))
+      chunks.delete(id)
+      chat.dataset.pos=String(++pos)
     }
-    requestAnimationFrame(()=>scrollTo(0,state.scroll))
-    history.replaceState(null,'',location.pathname+location.search)
+    status.replaceChildren()
+    if(pos<ids.length)status.append(button('继续显示对话',()=>populate(chat)))
+  }catch{status.replaceChildren(button('正文加载失败，点此重试',()=>populate(chat)))}
+  finally{delete chat.dataset.busy}
+}
+section.addEventListener('toggle',event=>{
+  const chat=event.target.querySelector(':scope > .chat')
+  if(event.target.open && chat && !chat.dataset.pos)populate(chat)
+},true)
+function activity(){
+  for(const b of section.querySelectorAll('.activity[data-call]')){
+    if(!b.dataset.call)continue
+    const active=Date.now()-Number(b.dataset.call)<300000
+    b.textContent=active?'近期活跃':'空闲';b.classList.toggle('active',active)
   }
-}catch{}
+  for(const p of section.querySelectorAll('.pending')){
+    p.hidden=Date.now()-Number(p.dataset.start)>=300000
+    p.closest('details').firstElementChild.classList.toggle('waiting',!p.hidden)
+  }
+}
+globalThis.archiveDirectory=(rev,html)=>{
+  if(header.dataset.revision===rev)return
+  const old=new Map(Array.from(section.querySelectorAll('details[data-key]'),d=>[d.dataset.key,d]))
+  const template=document.createElement('template')
+  template.innerHTML=html
+  for(const d of template.content.querySelectorAll('details[data-key]')){
+    const prev=old.get(d.dataset.key)
+    d.open=!!prev?.open
+    const chat=d.querySelector(':scope > .chat')
+    if(!chat)continue
+    const before=prev?.querySelector(':scope > .chat')
+    if(before && before.dataset.chunks===chat.dataset.chunks){
+      const pending=chat.querySelector('.pending')
+      before.querySelector('.pending')?.remove()
+      if(pending)before.append(pending)
+      chat.replaceWith(before)
+    }
+    if(Number(chat.dataset.replies)>Number(before?.dataset.replies||0) || (!d.open && prev?.firstElementChild.classList.contains('new-reply'))){
+      for(let parent=d;parent;parent=parent.parentElement?.closest('details'))parent.firstElementChild.classList.add('new-reply')
+    }
+  }
+  section.replaceChildren(template.content)
+  header.dataset.revision=rev
+  for(const chat of section.querySelectorAll('details[open] > .chat'))if(!chat.dataset.pos)populate(chat)
+  activity()
+}
 let checking=false
-function checkArchive(){
-  updatePending()
+async function poll(){
   if(checking || document.hidden)return
   checking=true
-  const script=document.createElement('script')
-  script.src='revision.js?t='+Date.now()
-  script.onerror=()=>{checking=false;script.remove()}
-  script.onload=()=>{
-    checking=false
-    script.remove()
-    if(!globalThis.archiveRevision || archiveRevision===document.querySelector('header')?.dataset.revision)return
-    const state={
-      open:branches.filter(d=>d.open).map(d=>d.dataset.key),
-      counts:Object.fromEntries(sessions.map(d=>[d.dataset.key,replyCount(d)])),
-      marked:sessions.filter(d=>!d.open && d.firstElementChild.classList.contains('new-reply')).map(d=>d.dataset.key),
-      scroll:scrollY
-    }
-    const url=new URL(location.href)
-    url.searchParams.set('rev',archiveRevision)
-    url.hash='archive='+encodeURIComponent(JSON.stringify(state))
-    location.replace(url.href)
-  }
-  document.head.appendChild(script)
+  try{
+    await script('revision.js?t='+Date.now())
+    if(globalThis.archiveRevision && archiveRevision!==header.dataset.revision)await script('directory.js?t='+Date.now())
+    activity()
+  }catch{/* Keep the visible directory and retry on the next poll. */}
+  finally{checking=false}
 }
-setInterval(checkArchive,5000)
+activity()
+setInterval(poll,5000)
