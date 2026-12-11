@@ -1,7 +1,7 @@
 import {collect, answerHtml} from './attachments.js'
 import {clientEvents} from './client-events.js'
 import {messages, transcript} from './chat.js'
-import { readFile, readdir, writeFile, rename} from 'node:fs/promises'
+import {stat, readFile, readdir, writeFile, rename} from 'node:fs/promises'
 import {createHash, randomUUID} from 'node:crypto'
 import {join} from 'node:path'
 import {homedir} from 'node:os'
@@ -9,7 +9,10 @@ import {fileURLToPath} from 'node:url'
 
 const archive = join(homedir(), '.magpie-device-archive')
 const ui = fileURLToPath(new URL('./ui/', import.meta.url))
-const known = new Map()
+const known = new Set()
+const people = new Map()
+const sessions = new Set()
+const directories = new Map()
 const sources=new Map()
 let started=false
 let dirty = true
@@ -29,14 +32,24 @@ async function publish(path, content) {
 }
 
 async function* files(dir) {
-  let entries
-  try { entries = await readdir(dir,{withFileTypes:true}) }
+  // New records are atomically renamed into their session directory. A stable
+  // directory only needs its existing child directories checked, not its files.
+  let info
+  try { info=await stat(dir,{bigint:true}) }
   catch(error){if(error.code==='ENOENT')return;throw error}
-  for(const e of entries){
-    const path=join(dir,e.name)
-    if(e.isDirectory()) yield* files(path)
-    else if(e.isFile() && e.name.endsWith('.json')) yield path
+  let cached=directories.get(dir)
+  if(!cached || cached.version!==info.mtimeNs){
+    const entries=await readdir(dir,{withFileTypes:true})
+    const children=[]
+    for(const entry of entries){
+      const path=join(dir,entry.name)
+      if(entry.isDirectory())children.push(path)
+      else if(entry.isFile() && entry.name.endsWith('.json') && !known.has(path))yield path
+    }
+    cached={version:info.mtimeNs,children}
+    directories.set(dir,cached)
   }
+  for(const child of cached.children)yield* files(child)
 }
 
 const messageClock=new Intl.DateTimeFormat('zh-CN',{
@@ -50,9 +63,7 @@ function messageTime(message){
   return '<time datetime="'+date.toISOString()+'" title="北京时间 · '+(archive?'网关首次记录':'客户端消息时间')+'">'+(archive?'首次记录 ':'')+messageClock.format(date)+'</time>'
 }
 
-function index(revision) {
-  const people=new Map()
-  for(const row of known.values()){
+function addRow(row){
     let group=people
     for(const label of [row.person,row.project,row.session]){
       if(!group.has(label))group.set(label,new Map())
@@ -62,14 +73,22 @@ function index(revision) {
     }
     group.set(row.id,row)
     if(row.title && (!group.first || row.time<group.first.time))group.first=row
-  }
+    group.html=undefined
+    sessions.add(row.session)
+}
+
+function index(revision) {
   function tree(group, depth=0, ancestors=[]){
     if(depth===3){
+      const source=sources.get(ancestors[2])
+      if(group.html && group.source===source)return group.html
       const rows=[...group.values()].sort((a,b)=>a.time.localeCompare(b.time))
       const chat=transcript(rows,sources.get(rows[0].session))
       const latest=rows.at(-1)
       const waiting=latest.kind==='request' ? '<p class="pending" data-start="'+Date.parse(latest.time)+'">等待回复归档</p>' : ''
-      return '<div class="chat">'+(chat.map(m=>'<article class="'+m.role+'"><b>'+(m.role==='user'?'你':'助手')+' '+messageTime(m)+'</b><div>'+(m.role==='assistant'?answerHtml(m,escape):escape(m.text))+'</div></article>').join('') || '<p class="empty">现有记录中没有可确认的用户提问或最终回答。</p>')+waiting+'</div>'
+      group.source=source
+      group.html='<div class="chat">'+(chat.map(m=>'<article class="'+m.role+'"><b>'+(m.role==='user'?'你':'助手')+' '+messageTime(m)+'</b><div>'+(m.role==='assistant'?answerHtml(m,escape):escape(m.text))+'</div></article>').join('') || '<p class="empty">现有记录中没有可确认的用户提问或最终回答。</p>')+waiting+'</div>'
+      return group.html
     }
     return [...group].sort((a,b)=>(depth===0?(b[1].lastCall||'').localeCompare(a[1].lastCall||''):b[1].latest.localeCompare(a[1].latest))).map(([label,item])=>{
       const path=String(label).replaceAll('\\','/').replace(/\/$/,'')
@@ -99,10 +118,11 @@ async function sync(){
     const visible = messages(row)
     await collect(row,visible,ui)
     const title = visible.findLast(m=>m.role==='user' && m.confirmed)?.text.slice(0,100)
-    known.set(path,{id,messages:visible, time:row.time,kind:row.kind,title,person:row.person||row.device||row.keyId,project:row.project||'未识别项目',session:row.session||id})
+    addRow({id,messages:visible, time:row.time,kind:row.kind,title,person:row.person||row.device||row.keyId,project:row.project||'未识别项目',session:row.session||id})
+    known.add(path)
     dirty=true
   }
-  for(const session of new Set([...known.values()].map(row=>row.session))){
+  for(const session of sessions){
     const events=await clientEvents(session)
     if(events.length && sources.get(session)!==events){sources.set(session,events);dirty=true}
   }

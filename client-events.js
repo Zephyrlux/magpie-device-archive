@@ -7,6 +7,20 @@ import {clientEvent} from './chat.js'
 
 const root=process.env.CODEX_HOME || join(homedir(),'.codex')
 const sources=new Map()
+const listings=new Map()
+async function rollouts(dir){
+  let info
+  try{info=await stat(dir,{bigint:true})}catch(error){if(error.code==='ENOENT')return;throw error}
+  const prior=listings.get(dir)
+  if(prior?.version===info.mtimeNs)return prior.names
+  const names=new Map()
+  for(const name of await readdir(dir)){
+    const match=/^rollout-.*-([a-f0-9-]{36})\.jsonl$/i.exec(name)
+    if(match)names.set(match[1],name)
+  }
+  listings.set(dir,{version:info.mtimeNs,names})
+  return names
+}
 export async function clientEvents(session){
   // Codex UUIDv7 embeds the rollout start date; check neighbouring local dates.
   if(!/^[a-f0-9]{8}-[a-f0-9]{4}-7[a-f0-9]{3}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(session))return []
@@ -15,8 +29,7 @@ export async function clientEvents(session){
   if(!source){
     for(const day of [0,-1,1]){
       const dir=join(root,'sessions',...new Date(stamp+day*86400000).toISOString().slice(0,10).split('-'))
-      const entries=await readdir(dir).catch(()=>[])
-      const name=entries.find(n=>n.startsWith('rollout-') && n.endsWith('-'+session+'.jsonl'))
+      const name=(await rollouts(dir))?.get(session)
       if(name){source={path:join(dir,name)}; sources.set(session,source);break}
     }
   }

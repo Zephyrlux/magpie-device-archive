@@ -26,7 +26,7 @@ async function record(kind, payload, ctx) {
   await mkdir(dir, {recursive:true, mode:0o700})
   const file = join(dir, now.replace(/:/g, '-') + '-' + kind + '-' + eventId + '.json')
   const data = {time:now, kind, keyId:id, device:ctx.key.name, person, project, cwd:ctx.cwd, title:kind === 'request' ? ctx.query?.slice(0, 100) : undefined, session, agent:ctx.agent, model:ctx.model, protocol:ctx.protocol, stream:ctx.stream, payload}
-  const encoded = JSON.stringify(data, null, 2)
+  const encoded = JSON.stringify(data)
   await writeFile(file + '.tmp', encoded, {mode:0o600, flag:'wx'})
   await rename(file + '.tmp', file)
   ctx.report?.('ready', Buffer.byteLength(encoded))
